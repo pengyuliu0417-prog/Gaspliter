@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaspliter 交通分帳</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif; margin: 0; background: #f4f6f8; color: #222; }
+  main { max-width: 420px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 16px; }
+  h2 { font-size: 1.1rem; margin: 0 0 10px; }
+  .field { margin-bottom: 16px; }
+  label, .q { display: block; font-weight: 600; margin-bottom: 6px; }
+  select, input { width: 100%; box-sizing: border-box; font-size: 1rem; padding: 10px; border: 1px solid #bbb; border-radius: 8px; background: #fff; }
+  .pair { display: flex; gap: 8px; align-items: center; }
+  .pair span { flex: none; }
+  button { font-size: 1rem; border-radius: 8px; cursor: pointer; }
+  #confirm { width: 100%; padding: 12px; background: #1f6feb; color: #fff; border: none; font-weight: 700; }
+  .err { color: #c62828; margin-top: 8px; min-height: 1.2em; }
+  .dist { color: #555; margin: 0 0 12px; }
+  .modes { display: flex; gap: 8px; margin-bottom: 12px; }
+  .mode { flex: 1; padding: 10px 4px; background: #fff; border: 2px solid #bbb; color: #333; }
+  .mode[aria-pressed="true"] { border-color: #1f6feb; background: #e8f0fe; color: #1f6feb; font-weight: 700; }
+  .card { background: #fff; border-radius: 12px; padding: 14px 16px; margin-top: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; }
+  .row:last-child { border-bottom: none; }
+  .big { font-size: 1.3rem; font-weight: 700; }
+  .note { color: #666; font-size: 0.85rem; margin-top: 16px; line-height: 1.5; }
+  .sub { border-top: 1px solid #ddd; padding-top: 8px; margin-top: 8px; }
+  .sub:first-of-type { border-top: none; margin-top: 0; }
+  h3 { font-size: 1rem; margin: 0 0 4px; color: #1f6feb; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gaspliter</h1>
+
+  <div class="field">
+    <span class="q">今天要去哪？</span>
+    <div class="pair">
+      <span>從</span>
+      <select id="from" aria-label="出發地"><option value="">請選擇</option></select>
+      <span>到</span>
+      <select id="to" aria-label="目的地"><option value="">請選擇</option></select>
+    </div>
+  </div>
+
+  <div class="field">
+    <label for="people">你們有幾個人？</label>
+    <select id="people"></select>
+  </div>
+
+  <div class="field">
+    <label for="depart">幾點出發？</label>
+    <input type="datetime-local" id="depart">
+  </div>
+
+  <button id="confirm">確認</button>
+  <div id="error" class="err"></div>
+
+  <section id="results" class="hidden">
+    <p id="distance" class="dist"></p>
+    <h2>要怎麼去？（可多選）</h2>
+    <div class="modes">
+      <button class="mode" data-mode="大眾運輸" aria-pressed="false">大眾運輸</button>
+      <button class="mode" data-mode="計程車" aria-pressed="false">計程車</button>
+      <button class="mode" data-mode="開車" aria-pressed="false">開車</button>
+    </div>
+    <div id="cards"></div>
+    <p class="note">以上皆為<b>估算值</b>，不是真實票價或路況：距離＝兩地縣市政府直線距離 × 1.3；
+      開車＝油錢（油耗 12 km/L、油價 30 元/L）＋過路費 1.2 元/km，時速 70 km；
+      計程車＝起跳 85 元含 1.25 公里（桃園市出發 90 元），之後每 200 公尺 5 元，夜間 23:00–06:00 上車加 20 元，不含塞車延滯計時與過路費，時速 70 km；
+      大眾運輸：台鐵依 2025/6/23 起的遞遠遞減費率計算；高鐵每公里 4.3 元、時速 200 km 加 30 分鐘到站（只在兩地都有高鐵站時顯示）；自強號時速 75 km、區間車時速 50 km、國道客運每公里 1.6 元、時速 70 km，各加轉乘時間。金額四捨五入到整數元。</p>
+  </section>
+</main>
+
+<script>
+// 縣市座標（與 cities.csv 相同），放在檔案裡，打開就能用、不需伺服器
+const CSV = `縣市,緯度,經度,離島
+基隆市,25.131,121.744,否
+臺北市,25.038,121.564,否
+新北市,25.012,121.465,否
+桃園市,24.993,121.301,否
+新竹市,24.804,120.971,否
+新竹縣,24.839,121.004,否
+苗栗縣,24.560,120.821,否
+臺中市,24.162,120.647,否
+彰化縣,24.076,120.542,否
+南投縣,23.902,120.690,否
+雲林縣,23.707,120.543,否
+嘉義市,23.480,120.449,否
+嘉義縣,23.459,120.293,否
+臺南市,22.992,120.185,否
+高雄市,22.627,120.301,否
+屏東縣,22.669,120.486,否
+宜蘭縣,24.730,121.763,否
+花蓮縣,23.992,121.601,否
+臺東縣,22.756,121.144,否
+澎湖縣,23.571,119.579,是
+金門縣,24.437,118.318,是
+連江縣,26.157,119.951,是`;
+
+// 估算參數（全部是假設值，改這裡就能調整）
+const P = {
+  roadFactor: 1.3,        // 道路距離 ≈ 直線距離 × 1.3
+  fuelEff: 12,            // 油耗 km/L
+  fuelPrice: 30,          // 油價 元/L
+  tollPerKm: 1.2,         // 過路費 元/km
+  carSpeed: 70,           // 開車、計程車時速 km
+  carCap: 5,              // 一台自用車最多幾人
+  taxiBase: 85,           // 計程車起跳 元（含前 1.25 公里）
+  taxiBaseTaoyuan: 90,    // 桃園市出發的起跳價
+  taxiBaseKm: 1.25,       // 起跳價包含的公里數
+  taxiStepM: 200,         // 之後每 200 公尺跳一次
+  taxiStepPrice: 5,       // 每跳 5 元
+  taxiNight: 20,          // 夜間 23:00–06:00 上車每趟加收
+  taxiCap: 4,             // 一台計程車最多幾人
+  hsrPerKm: 4.3,          // 高鐵每公里 元（估）
+  busPerKm: 1.6           // 國道客運每公里 元（估）
+};
+
+// 台鐵 2025/6/23 起遞遠遞減費率（元/公里，依里程分段累加）
+const TRA_BANDS = [50, 50, 100, 100, Infinity];
+const TRA_RATES = { "台鐵自強號": [3.39, 2.98, 2.81, 2.37, 2.20], "台鐵區間車": [2.18, 1.92, 1.81, 1.53, 1.42] };
+function traFare(km, rates) {
+  let left = km, fare = 0;
+  for (let i = 0; i < TRA_BANDS.length && left > 0; i++) {
+    const d = Math.min(left, TRA_BANDS[i]); fare += d * rates[i]; left -= d;
+  }
+  return Math.round(fare);
+}
+// 有高鐵站的縣市（新竹市、嘉義市以鄰近的高鐵站計）
+const HSR = ["臺北市","新北市","桃園市","新竹市","新竹縣","苗栗縣","臺中市","彰化縣","雲林縣","嘉義市","嘉義縣","臺南市","高雄市"];
+
+function transitOptions(km, from, to) {
+  const list = [];
+  if (HSR.includes(from) && HSR.includes(to))
+    list.push({ name: "高鐵（標準車廂）", each: km * P.hsrPerKm, minutes: km / 200 * 60 + 30 });
+  list.push({ name: "台鐵自強號", each: traFare(km, TRA_RATES["台鐵自強號"]), minutes: km / 75 * 60 + 20 });
+  list.push({ name: "台鐵區間車", each: traFare(km, TRA_RATES["台鐵區間車"]), minutes: km / 50 * 60 + 15 });
+  list.push({ name: "國道客運", each: km * P.busPerKm, minutes: km / 70 * 60 + 20 });
+  return list;
+}
+
+function parseCSV(text) {
+  const lines = text.trim().split("\n");
+  const h = lines[0].split(",");
+  return lines.slice(1).map(l => { const c = l.split(","); const o = {}; h.forEach((k, i) => o[k] = c[i]); return o; });
+}
+const cities = parseCSV(CSV);
+const cityMap = Object.fromEntries(cities.map(c => [c["縣市"], c]));
+
+const $ = id => document.getElementById(id);
+const fromSel = $("from"), toSel = $("to"), peopleSel = $("people");
+
+cities.forEach(c => { fromSel.add(new Option(c["縣市"], c["縣市"])); toSel.add(new Option(c["縣市"], c["縣市"])); });
+
+fromSel.addEventListener("change", () => {
+  const keep = toSel.value;
+  toSel.length = 1;
+  cities.map(c => c["縣市"]).filter(c => c !== fromSel.value).forEach(c => toSel.add(new Option(c, c)));
+  if (keep !== fromSel.value) toSel.value = keep;
+});
+
+for (let i = 1; i <= 8; i++) peopleSel.add(new Option(i + " 人", i));
+peopleSel.value = 4;
+
+// 兩點直線距離（km）
+function haversine(a, b) {
+  const R = 6371, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat), dLon = toRad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+let confirmed = null;
+const selectedModes = new Set();
+let driverShares = true;
+
+$("confirm").addEventListener("click", () => {
+  $("error").textContent = "";
+  $("results").classList.add("hidden");
+  if (!fromSel.value || !toSel.value) { $("error").textContent = "請選擇出發地和目的地"; return; }
+  const a = cityMap[fromSel.value], b = cityMap[toSel.value];
+  if (a["離島"] === "是" || b["離島"] === "是") {
+    $("error").textContent = "澎湖、金門、馬祖需要搭飛機或船，這一版不估算。";
+    return;
+  }
+  const km = haversine({ lat: +a["緯度"], lon: +a["經度"] }, { lat: +b["緯度"], lon: +b["經度"] }) * P.roadFactor;
+  confirmed = { from: fromSel.value, to: toSel.value, people: Number(peopleSel.value), depart: $("depart").value, km };
+  $("distance").textContent = `${confirmed.from} → ${confirmed.to}：估計路程約 ${Math.round(km)} 公里`;
+  $("results").classList.remove("hidden");
+  render();
+});
+
+document.querySelectorAll(".mode").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const m = btn.dataset.mode;
+    if (selectedModes.has(m)) selectedModes.delete(m); else selectedModes.add(m);
+    btn.setAttribute("aria-pressed", selectedModes.has(m));
+    render();
+  });
+});
+
+const money = n => "約 " + Math.round(n).toLocaleString("zh-TW") + " 元";
+function duration(m) {
+  m = Math.round(m);
+  const h = Math.floor(m / 60), r = m % 60;
+  return "約 " + (h ? h + " 小時 " : "") + (r || !h ? r + " 分" : "");
+}
+function arrival(depart, minutes) {
+  if (!depart) return "—（未填出發時間）";
+  const d = new Date(depart);
+  d.setMinutes(d.getMinutes() + Math.round(minutes));
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+const row = (k, v, big) => `<div class="row"><span>${k}</span><span${big ? ' class="big"' : ""}>${v}</span></div>`;
+
+function render() {
+  const box = $("cards");
+  box.innerHTML = "";
+  if (!confirmed) return;
+  const { people, depart, km } = confirmed;
+
+  ["大眾運輸", "計程車", "開車"].filter(m => selectedModes.has(m)).forEach(mode => {
+    let minutes, total, body = "";
+
+    if (mode === "大眾運輸") {
+      const opts = transitOptions(km, confirmed.from, confirmed.to);
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `<h2>大眾運輸</h2>` + opts.map(o =>
+        `<div class="sub"><h3>${o.name}</h3>` +
+        row("所需時間", duration(o.minutes)) + row("預計抵達", arrival(depart, o.minutes)) +
+        row(`總價（${people} 人）`, money(o.each * people)) + row("每人要付", money(o.each), true) + `</div>`
+      ).join("");
+      box.appendChild(card);
+      return;
+    } else if (mode === "計程車") {
+      minutes = km / P.carSpeed * 60;
+      const cars = Math.ceil(people / P.taxiCap);
+      const base = confirmed.from === "桃園市" ? P.taxiBaseTaoyuan : P.taxiBase;
+      const steps = Math.ceil(Math.max(0, km - P.taxiBaseKm) * 1000 / P.taxiStepM);
+      let fare = base + steps * P.taxiStepPrice;
+      let night = false;
+      if (depart) { const h = new Date(depart).getHours(); night = h >= 23 || h < 6; }
+      if (night) fare += P.taxiNight;
+      total = fare * cars;
+      body = row("需要幾台車", cars + " 台") + row("每台車資", money(fare) + (night ? "（含夜間加成）" : "")) +
+        row(`總價（${people} 人）`, money(total)) + row("每人要付", money(total / people), true);
+    } else {
+      minutes = km / P.carSpeed * 60;
+      const cars = Math.ceil(people / P.carCap);
+      const fuel = km / P.fuelEff * P.fuelPrice, toll = km * P.tollPerKm;
+      total = (fuel + toll) * cars;
+      body = row("需要幾台車", cars + " 台") + row("油錢", money(fuel * cars)) + row("過路費", money(toll * cars)) +
+        `<div class="row"><label style="margin:0;font-weight:400"><input type="checkbox" id="driverShares" style="width:auto" ${driverShares ? "checked" : ""}> 司機也要分攤</label></div>` +
+        row(`總價（${people} 人）`, money(total));
+      const payers = driverShares ? people : people - cars;
+      if (payers <= 0) body += row("每位乘客要付", "沒有乘客可以分攤");
+      else {
+        body += row(driverShares ? "每人要付" : `每位乘客要付（${payers} 人）`, money(total / payers), true);
+        if (!driverShares) body += row("司機要付", "0 元");
+      }
+    }
+
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<h2>${mode}</h2>` + row("所需時間", duration(minutes)) + row("預計抵達", arrival(depart, minutes)) + body;
+    box.appendChild(card);
+  });
+
+  const cb = $("driverShares");
+  if (cb) cb.addEventListener("change", () => { driverShares = cb.checked; render(); });
+}
+</script>
+</body>
+</html>
